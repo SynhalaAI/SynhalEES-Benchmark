@@ -340,6 +340,23 @@ class TestKaggleOperations(unittest.TestCase):
             self.assertEqual(len(seen_cmds), 2)
             self.assertEqual(seen_cmds[1][0], str(fake_py))
 
+            # Silent exit code 1 (empty stdout/stderr, e.g. orphaned pip shim whose python.exe was removed)
+            seen_cmds.clear()
+
+            def fake_silent_broken_shim(cmd, **_kw):
+                seen_cmds.append([str(x) for x in cmd])
+                if len(seen_cmds) == 1:
+                    return mock.Mock(returncode=1, stdout="", stderr="")
+                return mock.Mock(returncode=0, stdout="gemini-4-neon\n", stderr="")
+
+            with mock.patch.object(kaggle_ops, "kaggle_bin", return_value=str(fake_kaggle)), \
+                 mock.patch.object(kaggle_ops, "_sys_python_has_kaggle", return_value=False), \
+                 mock.patch.object(kaggle_ops.subprocess, "run", side_effect=fake_silent_broken_shim):
+                proc3 = kaggle_ops.run_kaggle_captured(["b", "t", "models"])
+            self.assertEqual(proc3.returncode, 0)
+            self.assertEqual(len(seen_cmds), 2)
+            self.assertEqual(seen_cmds[1][0], str(fake_py))
+
     def test_parse_kaggle_models_filters_warnings(self) -> None:
         sample = "\n".join([
             "Warning: Looks like you're using an outdated API Version",

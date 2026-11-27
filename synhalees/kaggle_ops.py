@@ -97,11 +97,21 @@ def sh(argv: Iterable[object], cwd: Path = ROOT, *, echo: bool = True) -> int:
     """Run a subprocess with inherited stdio; return its exit code."""
     cmd = [str(a) for a in argv]
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
-    if os.name == "nt" and cmd and "kaggle" in Path(cmd[0]).name.lower() and _sys_python_has_kaggle():
-        py_cmd = [sys.executable, "-c", _KAGGLE_PY_RUNNER, *cmd[1:]]
-        if echo:
-            print("+ " + " ".join([sys.executable, "-m", "kaggle.cli", *cmd[1:]]), flush=True)
-        return subprocess.run(py_cmd, cwd=str(cwd), env=env).returncode
+    if os.name == "nt" and cmd and "kaggle" in Path(cmd[0]).name.lower():
+        if _sys_python_has_kaggle():
+            py_cmd = [sys.executable, "-c", _KAGGLE_PY_RUNNER, *cmd[1:]]
+            if echo:
+                print("+ " + " ".join([sys.executable, "-m", "kaggle.cli", *cmd[1:]]), flush=True)
+            return subprocess.run(py_cmd, cwd=str(cwd), env=env).returncode
+        kpath = Path(cmd[0])
+        if kpath.parent.name.lower() == "scripts" and not (kpath.parent.parent / "python.exe").is_file():
+            for fb in _kaggle_python_candidates(cmd[0], cmd[1:]):
+                try:
+                    if echo:
+                        print("+ " + " ".join([fb[0], "-m", "kaggle.cli", *cmd[1:]]), flush=True)
+                    return subprocess.run(fb, cwd=str(cwd), env=env).returncode
+                except OSError:
+                    continue
 
     if echo:
         print("+ " + " ".join(cmd), flush=True)
@@ -143,21 +153,33 @@ def run_kaggle_captured(
         return subprocess.run([sys.executable, "-c", _KAGGLE_PY_RUNNER, *rest], **kwargs)  # type: ignore[arg-type]
 
     kbin = str(kaggle_bin())
+    initial_proc: subprocess.CompletedProcess[str] | None = None
     try:
         proc = subprocess.run([kbin, *rest], **kwargs)  # type: ignore[arg-type]
         combined = (proc.stderr or "") + (proc.stdout or "")
-        if proc.returncode == 0 or "Fatal error in launcher" not in combined:
+        if proc.returncode == 0 or (combined.strip() and "Fatal error in launcher" not in combined):
             return proc
+        initial_proc = proc
     except OSError as exc:
         if getattr(exc, "winerror", None) != 4551:
             raise
 
     last_exc: OSError | None = None
+    last_proc: subprocess.CompletedProcess[str] | None = initial_proc
     for fb in _kaggle_python_candidates(kbin, rest):
         try:
-            return subprocess.run(fb, **kwargs)  # type: ignore[arg-type]
+            fb_proc = subprocess.run(fb, **kwargs)  # type: ignore[arg-type]
         except OSError as fb_exc:
             last_exc = fb_exc
+            continue
+        fb_combined = (fb_proc.stderr or "") + (fb_proc.stdout or "")
+        if fb_proc.returncode == 0:
+            return fb_proc
+        if "No module named 'kaggle'" not in fb_combined and fb_combined.strip():
+            return fb_proc
+        last_proc = fb_proc
+    if last_proc is not None:
+        return last_proc
     if last_exc is not None:
         raise last_exc
     raise SystemExit("kaggle launcher failed and no working Python fallback was found")
