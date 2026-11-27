@@ -910,6 +910,22 @@ class TestGUI(unittest.TestCase):
         app.run_judge_provider_var.set.assert_called_with("gemini")
         app._on_judge_provider_selected.assert_called_once_with()
 
+    def test_classify_pending_kaggle_models_matches_it_suffix_to_base_slug(self) -> None:
+        from synhalees.gui import classify_pending_kaggle_models, find_unregistered_models
+
+        kg_cov = {
+            "gemma-4-26b-a4b": {"text": 15, "vision": 1, "audio": 1},
+            "gemma-4-31b": {"text": 15, "vision": 1, "audio": 1},
+        }
+        pending = classify_pending_kaggle_models(
+            ["gemma-4-26b-a4b-it", "gemma-4-31b-it", "brand-new-model-it"],
+            kg_cov,
+            {},
+        )
+        self.assertEqual(pending, [("brand-new-model-it", "brand-new-model-it", "Unregistered")])
+        self.assertEqual(find_unregistered_models(["gemma-4-26b-a4b-it", "gemma-4-31b-it"]), [])
+        self.assertEqual(find_unregistered_models(["brand-new-model-it"]), ["brand-new-model-it"])
+
     def test_delete_selected_local_run(self) -> None:
         from synhalees.gui import SynhaleesGUI
         with tempfile.TemporaryDirectory() as tmp:

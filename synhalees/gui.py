@@ -275,11 +275,34 @@ def format_cmd_preview(args: list[str]) -> str:
 _UNKNOWN_ORG_TOKENS = {"", "other", "unknown", "none", "-"}
 
 
+def _resolve_existing_canonical(
+    raw: str,
+    kg_cov: dict[str, dict[str, int]] | None = None,
+    subs: dict[str, Any] | None = None,
+) -> str:
+    """Resolve canonical slug, matching an existing base slug when Kaggle appends '-it'."""
+    canon = canonical_model_slug(raw)
+    if not canon:
+        return ""
+    disp_keys = {k.lower(): k for k in default_registry.display_names}
+    if canon.lower() in disp_keys:
+        return disp_keys[canon.lower()]
+    if (kg_cov and canon in kg_cov) or (subs and canon in subs):
+        return canon
+    if canon.lower().endswith("-it") and len(canon) > 3:
+        base = canon[:-3]
+        if base.lower() in disp_keys:
+            return disp_keys[base.lower()]
+        if (kg_cov and base in kg_cov) or (subs and base in subs):
+            return base
+    return canon
+
+
 def find_unregistered_models(models: list[str] | tuple[str, ...]) -> list[str]:
     """Return canonical slugs missing a display_name or valid provider/family taxonomy."""
     missing: list[str] = []
     for raw in models:
-        canon = canonical_model_slug(raw)
+        canon = _resolve_existing_canonical(raw)
         if not canon:
             continue
         vendor, fam, _ = default_registry.resolve_taxonomy(canon)
@@ -573,7 +596,7 @@ def classify_pending_kaggle_models(
     """Return `(raw_slug, canonical, status)` for Kaggle models not yet 15T+V+A complete."""
     pending: list[tuple[str, str, str]] = []
     for raw in avail:
-        canon = canonical_model_slug(raw)
+        canon = _resolve_existing_canonical(raw, kg_cov=kg_cov, subs=subs)
         cov = kg_cov.get(canon)
         is_full_cov = bool(cov and cov.get("text", 0) >= 15 and cov.get("vision", 0) > 0 and cov.get("audio", 0) > 0)
         if is_full_cov:
