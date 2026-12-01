@@ -581,7 +581,6 @@ def cmd_gui(a: argparse.Namespace) -> int:
 
 def cmd_publish(a: argparse.Namespace) -> int:
     src = RUNS / a.slug / "submission.csv"
-    dst = resolve_submission_path(a.slug)
     if not src.is_file():
         available = (
             sorted(d.name for d in RUNS.iterdir() if d.is_dir() and (d / "submission.csv").is_file())
@@ -598,14 +597,53 @@ def cmd_publish(a: argparse.Namespace) -> int:
     rows = load_scorecard(src)
     if len(rows) < 2:
         raise SystemExit(f"{src}: no data rows")
+
+    raw_model = rows[1][0].strip() if rows[1] else a.slug
+    canon_slug = canonical_model_slug(raw_model).lower() or canonical_model_slug(a.slug).lower()
+    dst = resolve_submission_path(canon_slug)
+
+    merged: dict[tuple[str, str], list[str]] = {}
+    header = list(rows[0])
+    if dst.is_file():
+        existing = load_scorecard(dst)
+        if existing and len(existing[0]) > len(header):
+            header = list(existing[0])
+        for r in existing[1:]:
+            if len(r) >= 6:
+                norm_r = [canon_slug, *r[1:]]
+                merged[(r[3].strip(), r[4].strip().lower())] = norm_r
+
+    updated_count = 0
+    for r in rows[1:]:
+        if len(r) >= 6:
+            norm_r = [canon_slug, *r[1:]]
+            merged[(r[3].strip(), r[4].strip().lower())] = norm_r
+            updated_count += 1
+
+    width = len(header)
+    final_rows = [
+        (r + [""] * (width - len(r)))[:width]
+        for _, r in sorted(merged.items(), key=lambda kv: kv[0])
+    ]
+
     if a.dry_run:
-        info_line(f"would copy {display_path(src)} -> {display_path(dst)} ({len(rows) - 1} rows)")
-        for r in rows[1:]:
+        info_line(
+            f"would copy/merge {display_path(src)} -> {display_path(dst)} "
+            f"(model={canon_slug}, {updated_count} new/updated, {len(final_rows)} total rows)"
+        )
+        for r in final_rows:
             print("  " + ",".join(r))
         return 0
+
     dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(src, dst)
-    ok_line(f"copied {display_path(src)} -> {display_path(dst)}")
+    with open(dst, "w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(header)
+        writer.writerows(final_rows)
+    ok_line(
+        f"published {display_path(src)} -> {display_path(dst)} "
+        f"(model={canon_slug}, {updated_count} updated, {len(final_rows)} total rows)"
+    )
     if getattr(a, "no_build", False):
         print(f"  {dim('hint:')} run {code('synhalees build')} when ready to regenerate docs/assets/data/*")
         return 0

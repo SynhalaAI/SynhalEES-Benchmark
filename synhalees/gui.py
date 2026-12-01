@@ -45,6 +45,7 @@ from synhalees.gui_helpers import (
     load_model_scorecard_summary,
     load_svg_sources_map,
     parse_eval_item_outcome,
+    parse_eval_resume_line,
     parse_gui_item_event,
     parse_progress_line,
     probe_endpoint,
@@ -344,7 +345,11 @@ def save_model_registry_entries(
 
     saved = 0
     for item in entries:
-        canon = str(item.get("canonical") or "").strip()
+        raw_canon = str(item.get("canonical") or "").strip()
+        canon = canonical_model_slug(raw_canon).lower() if raw_canon else ""
+        # Remove any case-variant duplicate key from display_names
+        for existing_k in [k for k in disp if k.lower() == canon and k != canon]:
+            disp.pop(existing_k, None)
         dname = str(item.get("display_name") or "").strip()
         org = str(item.get("org") or "").strip().lower()
         fam = str(item.get("family") or "").strip().lower()
@@ -2212,9 +2217,9 @@ class SynhaleesGUI:
         self.run_api_key_var = tk.StringVar(value=os.environ.get(api_key_env, ""))
         self.run_judge_status_var = tk.StringVar(value="")
         self.run_judge_count_var = tk.StringVar(value="")
-        self.run_reasoning_var = tk.StringVar(value="high")
+        self.run_reasoning_var = tk.StringVar(value="off")
         self.run_reasoning_status_var = tk.StringVar(
-            value="Reasoning effort: High (default)."
+            value="Reasoning / Thinking: Off (default)."
         )
         self._run_connection_ready = False
         self._run_model_specs: list[str] = []
@@ -2318,7 +2323,7 @@ class SynhaleesGUI:
         self.run_reasoning_combo = ttk.Combobox(
             form,
             textvariable=self.run_reasoning_var,
-            values=["high", "medium", "low", "off"],
+            values=["off", "low", "medium", "high"],
             state="readonly",
         )
         self.run_reasoning_combo.grid(row=2, column=1, sticky="ew", padx=(0, 14), pady=5)
@@ -3795,13 +3800,13 @@ class SynhaleesGUI:
         choice = (
             self.run_reasoning_var.get().strip().lower()
             if hasattr(self, "run_reasoning_var")
-            else "high"
+            else "off"
         )
         if choice in ("low", "medium", "high", "off", "none"):
             return choice if choice not in ("off", "none") else "off"
         if self._run_reasoning_effort and self._run_reasoning_model == model:
             return self._run_reasoning_effort
-        return "high"
+        return "off"
 
     def _update_run_preview(self) -> None:
         model = self.run_model_var.get().strip() if hasattr(self, "run_model_var") else ""
@@ -3826,14 +3831,14 @@ class SynhaleesGUI:
             self._run_reasoning_model = ""
             self._reasoning_test_running = False
             if hasattr(self, "run_reasoning_var"):
-                self.run_reasoning_var.set("high")
+                self.run_reasoning_var.set("off")
                 self.run_reasoning_status_var.set(
-                    f"Model selected ({model}); reasoning effort set to High (default)."
+                    f"Model selected ({model}); reasoning / thinking set to Off (default)."
                     if model
-                    else "Reasoning effort: High (default)."
+                    else "Reasoning / Thinking: Off (default)."
                 )
             elif hasattr(self, "run_reasoning_status_var"):
-                self.run_reasoning_status_var.set("Reasoning effort: High (default).")
+                self.run_reasoning_status_var.set("Reasoning / Thinking: Off (default).")
         self._update_reasoning_button_state()
         self._update_run_preview()
 
@@ -4500,7 +4505,17 @@ class SynhaleesGUI:
         args = ["site", "publish", slug]
         if self.pub_dry_var.get():
             args.append("--dry-run")
-        unreg = find_unregistered_models([slug])
+        check_slug = slug
+        sub_csv = RUNS / slug / "submission.csv"
+        if sub_csv.is_file():
+            try:
+                with open(sub_csv, newline="", encoding="utf-8-sig") as _fh:
+                    _rows = list(csv.reader(_fh))
+                if len(_rows) >= 2 and _rows[1]:
+                    check_slug = canonical_model_slug(_rows[1][0]).lower() or slug
+            except OSError:
+                pass
+        unreg = find_unregistered_models([check_slug])
         if unreg and not self.pub_dry_var.get():
             self._open_edit_models_dialog(
                 only_slugs=set(unreg),
@@ -5284,8 +5299,22 @@ class SynhaleesGUI:
                     clean_line = str(payload).strip()
                     if clean_line and self.progress_wrap.winfo_ismapped():
                         self.progress_msg_var.set(clean_line[:110])
-                        ev = parse_eval_item_outcome(clean_line)
-                        if ev:
+                        resumed = parse_eval_resume_line(clean_line)
+                        ev = None if resumed else parse_eval_item_outcome(clean_line)
+                        if resumed:
+                            done_n, pass_n, pending_n = resumed
+                            total_n = max(1, done_n + pending_n)
+                            self._eval_done = done_n
+                            self._eval_pass = pass_n
+                            pct = min(100.0, (done_n / total_n) * 100.0)
+                            acc = (self._eval_pass / max(1, self._eval_done)) * 100.0
+                            if str(self.progress_bar.cget("mode")) != "determinate":
+                                self.progress_bar.stop()
+                                self.progress_bar.configure(mode="determinate", maximum=100.0)
+                            self.progress_bar["value"] = pct
+                            self.progress_pct_var.set(f"{done_n}/{total_n} ({pct:.0f}%) · Acc {acc:.1f}%")
+                            self.status_badge.configure(text=f"RUNNING {pct:.0f}%")
+                        elif ev:
                             done_n, total_n, passed = ev
                             self._eval_done += 1
                             if passed:

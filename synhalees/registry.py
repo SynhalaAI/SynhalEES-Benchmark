@@ -147,12 +147,16 @@ class Registry:
         slug_lower = model_slug.lower()
         tokens = [t for t in slug_lower.replace("_", "-").split("-") if t]
 
+        best_match: Optional[Tuple[int, str, str, bool]] = None
         for prov_slug, prov in self.providers.items():
             for fam_slug, fam in prov.families.items():
                 for pat in fam.match_patterns:
                     pat_lower = pat.lower()
                     if pat_lower in slug_lower or pat_lower in tokens:
-                        return (prov_slug, fam_slug, fam.open_source)
+                        if best_match is None or len(pat_lower) > best_match[0]:
+                            best_match = (len(pat_lower), prov_slug, fam_slug, fam.open_source)
+        if best_match is not None:
+            return (best_match[1], best_match[2], best_match[3])
 
         for prov_slug, prov in self.providers.items():
             for alias in prov.aliases:

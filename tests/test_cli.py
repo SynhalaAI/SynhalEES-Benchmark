@@ -147,6 +147,41 @@ class TestSiteAndChecks(unittest.TestCase):
             "fresh": True,
         })
 
+    def test_publish_canonicalizes_and_merges_modalities(self) -> None:
+        import argparse
+        from synhalees import cli as cli_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            runs_dir = tmp_path / "runs"
+            subs_dir = tmp_path / "submissions"
+            run_dir = runs_dir / "colab-google-gemma-4-E2B-it"
+            run_dir.mkdir(parents=True)
+            (run_dir / "submission.csv").write_text(
+                "model,provider,date,pillar,modality,score\n"
+                "google/gemma-4-E2B-it,colab,2026-12-01,01_buddhist_culture,text,46.7\n",
+                encoding="utf-8",
+            )
+            existing = subs_dir / "google" / "gemma" / "gemma-4-e2b-it.csv"
+            existing.parent.mkdir(parents=True)
+            existing.write_text(
+                "model,provider,date,pillar,modality,score\n"
+                "gemma-4-e2b-it,colab,2026-11-21,01_buddhist_culture,text,0.0\n"
+                "gemma-4-e2b-it,colab,2026-11-21,01_buddhist_culture,vision,6.7\n",
+                encoding="utf-8",
+            )
+
+            with mock.patch.object(cli_mod, "RUNS", runs_dir), \
+                 mock.patch.object(cli_mod, "resolve_submission_path", return_value=existing):
+                args = argparse.Namespace(slug="colab-google-gemma-4-E2B-it", dry_run=False, no_build=True)
+                rc = cli_mod.cmd_publish(args)
+
+            self.assertEqual(rc, 0)
+            lines = existing.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 3)
+            self.assertIn("gemma-4-e2b-it,colab,2026-12-01,01_buddhist_culture,text,46.7", lines)
+            self.assertIn("gemma-4-e2b-it,colab,2026-11-21,01_buddhist_culture,vision,6.7", lines)
+
     def test_site_and_top_level_checks(self) -> None:
         for cmd in (
             ("check",),
@@ -909,6 +944,20 @@ class TestGUI(unittest.TestCase):
 
         app.run_judge_provider_var.set.assert_called_with("gemini")
         app._on_judge_provider_selected.assert_called_once_with()
+
+    def test_resume_preserves_cumulative_accuracy_in_gui(self) -> None:
+        from synhalees.gui_helpers import parse_eval_item_outcome, parse_eval_resume_line
+
+        resumed = parse_eval_resume_line("[SynhalEES] resuming: 100 done (30 passed), 277 pending")
+        self.assertEqual(resumed, (100, 30, 277))
+
+        # Simulate GUI seeding from resume line and processing next item
+        done_n, pass_n, pending_n = resumed
+        ev = parse_eval_item_outcome("[101/377] 05_sinhala_grammar/text/TXT_05_001         PASS")
+        self.assertEqual(ev, (101, 377, True))
+        done_n += 1
+        pass_n += 1 if ev[2] else 0
+        self.assertAlmostEqual((pass_n / done_n) * 100.0, (31 / 101) * 100.0, places=4)
 
     def test_classify_pending_kaggle_models_matches_it_suffix_to_base_slug(self) -> None:
         from synhalees.gui import classify_pending_kaggle_models, find_unregistered_models

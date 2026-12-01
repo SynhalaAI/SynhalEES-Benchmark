@@ -397,9 +397,16 @@ class SynhalEESBenchmark:
             )
         ]
         total = len(rows)
-        if progress and self.store.records:
+        done_rows = [
+            self.store.records[item_key(row["pillar"], row["modality"], row["id"])]
+            for row in rows
+            if self.store.done(item_key(row["pillar"], row["modality"], row["id"]))
+        ]
+        done_before = len(done_rows)
+        passed_before = sum(1 for r in done_rows if r.get("is_correct"))
+        if progress and done_before:
             print(
-                f"[SynhalEES] resuming: {len(self.store.records)} done, "
+                f"[SynhalEES] resuming: {done_before} done ({passed_before} passed), "
                 f"{len(pending)} pending"
             )
 
@@ -428,7 +435,6 @@ class SynhalEESBenchmark:
                     print(f"[SynhalEES] ERROR: {err_msg}")
                 raise APIModelError(err_msg) from exc
 
-        done_before = total - len(pending)
         for index, row in enumerate(pending, start=1):
             key = item_key(row["pillar"], row["modality"], row["id"])
 

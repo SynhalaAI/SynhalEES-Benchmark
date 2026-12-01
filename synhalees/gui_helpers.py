@@ -96,6 +96,19 @@ def parse_progress_line(line: str) -> tuple[int, int, float, str] | None:
     return None
 
 
+_EVAL_RESUME_RE = re.compile(
+    r"^\[SynhalEES\]\s+resuming:\s+(\d+)\s+done\s+\((\d+)\s+passed\),\s+(\d+)\s+pending$"
+)
+
+
+def parse_eval_resume_line(line: str) -> tuple[int, int, int] | None:
+    """Return ``(done_before, passed_before, pending)`` for runner resume lines."""
+    m = _EVAL_RESUME_RE.match(line.strip())
+    if not m:
+        return None
+    return int(m.group(1)), int(m.group(2)), int(m.group(3))
+
+
 def parse_eval_item_outcome(line: str) -> tuple[int, int, bool] | None:
     """Return ``(done, total, passed)`` for local runner lines like ``[12/225] ... PASS``."""
     m = _EVAL_PROGRESS_RE.match(line.strip())

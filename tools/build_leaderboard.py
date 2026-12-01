@@ -177,6 +177,10 @@ def pretty_provider(host: str, model_id: str = "") -> str:
         pos = haystack.find(token)
         if pos >= 0 and (best is None or pos < best[0]):
             best = (pos, brand)
+    if model_id:
+        tax_prov, _, _ = default_registry.resolve_taxonomy(model_id)
+        if tax_prov != "other" and tax_prov in default_registry.providers:
+            return default_registry.providers[tax_prov].name
     reg_prov = default_registry.resolve_provider(model_id or host)
     if reg_prov:
         return reg_prov.name
